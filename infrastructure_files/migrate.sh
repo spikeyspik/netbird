@@ -663,6 +663,11 @@ for f in docker-compose.yml management.json setup.env base.setup.env turnserver.
 done
 
 # Remove new config files
+if [[ -f "\$BACKUP_DIR/.env" ]]; then
+  cp "\$BACKUP_DIR/.env" "\$INSTALL_DIR/.env"
+elif [[ -f "\$BACKUP_DIR/created-env" ]]; then
+  rm -f "\$INSTALL_DIR/.env"
+fi
 for f in config.yaml; do
   if [[ -f "\$INSTALL_DIR/\$f" ]]; then
     rm "\$INSTALL_DIR/\$f"
@@ -1063,6 +1068,27 @@ EOF
   return 0
 }
 
+preserve_amnezia_settings() {
+  local dir="$INSTALL_DIR" settings
+  [[ -f "$dir/docker-compose.yml" ]] || dir="$dir/artifacts"
+  # Legacy setup expands setup.env into the management service.
+  grep -q 'NETBIRD_AMNEZIA_' "$dir/docker-compose.yml" || return 0
+  settings=$(cd "$dir" && $DOCKER_COMPOSE_CMD config --format json | jq -r '
+    .services.management.environment // {} | to_entries[] |
+    select(.key | test("^NETBIRD_AMNEZIA_[A-Z0-9_]+$")) |
+    select(.value != null and .value != "") | .key + "=" + (.value | @json)')
+  [[ -n "$settings" ]] || return 0
+
+  if [[ -f "$INSTALL_DIR/.env" ]]; then
+    install -m 600 "$INSTALL_DIR/.env" "$BACKUP_DIR/.env"
+    chmod 600 "$INSTALL_DIR/.env"
+  else
+    touch "$BACKUP_DIR/created-env"
+    install -m 600 /dev/null "$INSTALL_DIR/.env"
+  fi
+  printf '\n%s\n' "$settings" >> "$INSTALL_DIR/.env"
+}
+
 generate_docker_compose() {
   if [[ "$PROXY_TYPE" == "$PROXY_TYPE_CADDY" ]]; then
     generate_docker_compose_traefik
@@ -1297,6 +1323,7 @@ main() {
 
   # Phase 1: Backup
   create_backup
+  preserve_amnezia_settings
 
   # Phase 4: Apply migration
   if [[ "$PROXY_TYPE" == "$PROXY_TYPE_CADDY" ]]; then

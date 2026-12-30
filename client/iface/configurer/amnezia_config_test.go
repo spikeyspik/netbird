@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
 	"github.com/netbirdio/netbird/client/iface/bind"
@@ -327,13 +329,11 @@ func TestZeroBasedRangeRoundTrip(t *testing.T) {
 	env := map[string]string{
 		"NETBIRD_AMNEZIA_CONTENT_PADDING_ADDITION": "0-64",
 	}
-	parsed := mgmamneziawg.ParseEnv(func(k string) (string, bool) {
+	parsed, err := mgmamneziawg.ParseEnv(func(k string) (string, bool) {
 		v, ok := env[k]
 		return v, ok
 	})
-	if err := parsed.Validate(); err != nil {
-		t.Fatalf("ParseEnv().Validate() error = %v", err)
-	}
+	require.NoError(t, err)
 	if parsed.ContentPaddingAdditionMin != 0 || parsed.ContentPaddingAdditionMax != 64 {
 		t.Fatalf("ParseEnv() content padding = %d-%d, want 0-64", parsed.ContentPaddingAdditionMin, parsed.ContentPaddingAdditionMax)
 	}
@@ -371,6 +371,40 @@ func TestZeroBasedRangeRoundTrip(t *testing.T) {
 	}
 	if !strings.Contains(dump, "content_padding_addition=0-64\n") {
 		t.Errorf("dev.IpcGet() missing %q; full dump:\n%s", "content_padding_addition=0-64", dump)
+	}
+}
+
+func TestAmneziaTemplateValidationMatchesBackend(t *testing.T) {
+	dev := wgbackend.NewDevice(newIdleTUN(), wgbackend.NewDefaultBind(), wgbackend.NewLogger(wgbackend.LogLevelSilent, ""))
+	t.Cleanup(dev.Close)
+
+	// Only compare single-line values. UAPI treats a newline as a new setting.
+	for _, template := range []string{
+		"<b 0x1122><r 16><t>", "<d><ds><dz 2>", "<rc 8> <rd 0>",
+		"<b 0x1>", "<r -1>", "<rd bad>", "<dz>", "<unknown>", "<t><",
+	} {
+		env := map[string]string{"NETBIRD_AMNEZIA_I1": template}
+		_, err := mgmamneziawg.ParseEnv(func(name string) (string, bool) {
+			value, ok := env[name]
+			return value, ok
+		})
+		backendErr := dev.IpcSet("i1=" + template + "\n")
+		assert.Equal(t, backendErr == nil, err == nil, "management and backend should agree on %q", template)
+	}
+}
+
+func TestConfigureInterfaceRejectsMultilineTemplates(t *testing.T) {
+	dev := wgbackend.NewDevice(newIdleTUN(), wgbackend.NewDefaultBind(), wgbackend.NewLogger(wgbackend.LogLevelSilent, ""))
+	t.Cleanup(dev.Close)
+	key, err := wgtypes.GeneratePrivateKey()
+	require.NoError(t, err)
+	before := dev.PublicKey()
+	for i, cfg := range []stubAmneziaConfig{
+		{i1: "<r 16>\n"}, {i2: "\r<t>"}, {i3: "<t>\r\n"}, {i4: "<t>\n<t>"}, {i5: "<t>\r"},
+	} {
+		c := NewUSPConfigurerNoUAPI(dev, "wgtest0", nil, cfg)
+		assert.Error(t, c.ConfigureInterface(key.String(), 0), "reject multiline I%d", i+1)
+		assert.Equal(t, before, dev.PublicKey(), "reject I%d before changing the device key", i+1)
 	}
 }
 

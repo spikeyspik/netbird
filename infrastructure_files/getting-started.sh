@@ -681,6 +681,26 @@ check_existing_installation() {
   return 0
 }
 
+save_amnezia_settings() {
+  local name value settings=()
+  for name in "${!NETBIRD_AMNEZIA_@}"; do
+    value=${!name}
+    [[ -n "$value" ]] || continue
+    if [[ "$value" == *$'\n'* || "$value" == *$'\r'* ]]; then
+      echo "$name must be a single line" >&2
+      return 1
+    fi
+    settings+=("$name='${value//\'/\\\'}'")
+  done
+  if ((${#settings[@]})); then
+    if [[ ! -f .env ]]; then
+      install -m 600 /dev/null .env || return 1
+    fi
+    chmod 600 .env || return 1
+    printf '%s\n' "" "${settings[@]}" >> .env
+  fi
+}
+
 generate_configuration_files() {
   echo Rendering initial files...
 
@@ -729,6 +749,7 @@ generate_configuration_files() {
   esac
 
   # Common files for all configurations
+  save_amnezia_settings || return 1
   render_dashboard_env > dashboard.env
   install -m 600 /dev/null config.yaml
   render_combined_yaml >> config.yaml

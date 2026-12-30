@@ -34,7 +34,6 @@ type TunNetstackDevice struct {
 
 	device         *wgbackend.Device
 	filteredDevice *FilteredDevice
-	nsTun          *nbnetstack.NetStackTun
 	udpMux         *udpmux.UniversalUDPMuxDefault
 	configurer     WGConfigurer
 	amneziaConfig  configurer.AmneziaConfig
@@ -69,30 +68,24 @@ func (t *TunNetstackDevice) create() (WGConfigurer, error) {
 		addresses = append(addresses, t.address.IPv6)
 	}
 	log.Debugf("netstack using addresses: %v", addresses)
-	t.nsTun = nbnetstack.NewNetStackTun(t.listenAddress, addresses, dnsAddr, int(t.mtu))
+	nsTun := nbnetstack.NewNetStackTun(t.listenAddress, addresses, dnsAddr, int(t.mtu))
 	log.Debugf("netstack using dns address: %s", dnsAddr)
-	tunIface, net, err := t.nsTun.Create()
+	tunIface, net, err := nsTun.Create()
 	if err != nil {
 		return nil, fmt.Errorf("error creating tun device: %s", err)
 	}
-	t.filteredDevice = newDeviceFilter(tunIface)
-	t.net = net
-
-	t.device = wgbackend.NewDevice(
-		t.filteredDevice,
-		t.bind,
-		wgbackend.NewLogger(wgLogLevel(), "[netbird] "),
-	)
-
-	t.configurer = configurer.NewUSPConfigurerNoUAPI(t.device, t.name, t.bind.ActivityRecorder(), t.amneziaConfig)
-	err = t.configurer.ConfigureInterface(t.key, t.port)
-	if err != nil {
-		if cErr := tunIface.Close(); cErr != nil {
-			log.Debugf("failed to close tun device: %v", cErr)
-		}
-		return nil, fmt.Errorf("error configuring interface: %s", err)
+	filtered := newDeviceFilter(tunIface)
+	dev := wgbackend.NewDevice(filtered, t.bind, wgbackend.NewLogger(wgLogLevel(), "[netbird] "))
+	cfg := configurer.NewUSPConfigurerNoUAPI(dev, t.name, t.bind.ActivityRecorder(), t.amneziaConfig)
+	if err := cfg.ConfigureInterface(t.key, t.port); err != nil {
+		dev.Close()
+		return nil, fmt.Errorf("configure interface: %w", err)
 	}
 
+	t.filteredDevice = filtered
+	t.net = net
+	t.device = dev
+	t.configurer = cfg
 	log.Debugf("device has been created: %s", t.name)
 	return t.configurer, nil
 }

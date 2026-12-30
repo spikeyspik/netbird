@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func mapLookup(env map[string]string) func(string) (string, bool) {
@@ -18,7 +20,8 @@ func mapLookup(env map[string]string) func(string) (string, bool) {
 }
 
 func TestParseEnv_Empty(t *testing.T) {
-	got := ParseEnv(mapLookup(nil))
+	got, err := ParseEnv(mapLookup(nil))
+	require.NoError(t, err)
 	if !got.IsEmpty() {
 		t.Errorf("ParseEnv(nil).IsEmpty() = false, want true; got %+v", got)
 	}
@@ -59,7 +62,8 @@ func TestParseEnv_FullAWG31(t *testing.T) {
 		envAmneziaDisableCookies:         "true",
 	}
 
-	got := ParseEnv(mapLookup(env))
+	got, err := ParseEnv(mapLookup(env))
+	require.NoError(t, err)
 	want := StoreStruct{
 		Jc:                        5,
 		Jmin:                      40,
@@ -109,78 +113,49 @@ func TestParseEnv_FullAWG31(t *testing.T) {
 	}
 }
 
-func TestParseEnv_InvalidValuesFallbackToZero(t *testing.T) {
-	zeroKeyB64 := base64.StdEncoding.EncodeToString(make([]byte, 32))
-	shortKeyB64 := base64.StdEncoding.EncodeToString([]byte("too-short"))
-
-	tests := []struct {
-		name string
-		env  map[string]string
-	}{
-		{
-			name: "non-numeric scalars",
-			env: map[string]string{
-				envAmneziaJc:   "abc",
-				envAmneziaJmin: "12.5",
-				envAmneziaJmax: "99999999999999",
-				envAmneziaS1:   "-5",
-				envAmneziaS2:   "-1",
-				envAmneziaS3:   "-10",
-				envAmneziaS4:   "not-a-number",
-			},
-		},
-		{
-			name: "invalid ranges",
-			env: map[string]string{
-				envAmneziaH1:                     "bad",
-				envAmneziaH2:                     "100-bad",
-				envAmneziaH3:                     "bad-200",
-				envAmneziaH4:                     "500-100",
-				envAmneziaRekeyAfterTime:         "-10",
-				envAmneziaRekeyTimeout:           "1-2-3",
-				envAmneziaRejectAfterTime:        "4294967296",
-				envAmneziaKeepaliveTimeout:       "10-4294967296",
-				envAmneziaMaxHandshakeAttempts:   " ",
-				envAmneziaContentPaddingAddition: "-",
-			},
-		},
-		{
-			name: "invalid base64 key",
-			env: map[string]string{
-				envAmneziaHeaderProtectionKey: "!!!not-base64!!!",
-			},
-		},
-		{
-			name: "wrong length key",
-			env: map[string]string{
-				envAmneziaHeaderProtectionKey: shortKeyB64,
-			},
-		},
-		{
-			name: "all-zero 32-byte key",
-			env: map[string]string{
-				envAmneziaHeaderProtectionKey: zeroKeyB64,
-			},
-		},
-		{
-			name: "invalid and false booleans",
-			env: map[string]string{
-				envAmneziaRandomTrailers: "false",
-				envAmneziaDisableCookies: "yes",
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := ParseEnv(mapLookup(tt.env))
-			if !got.IsEmpty() {
-				t.Errorf("ParseEnv(%v).IsEmpty() = false, want true; got %+v", tt.env, got)
-			}
-			if diff := cmp.Diff(StoreStruct{}, got); diff != "" {
-				t.Errorf("ParseEnv(%v) mismatch (-want +got):\n%s", tt.env, diff)
+func TestParseEnv_InvalidSettings(t *testing.T) {
+	for _, tc := range []struct{ name, value string }{
+		{envAmneziaJc, "bad"},
+		{envAmneziaJmin, "12.5"},
+		{envAmneziaJmax, "2147483648"},
+		{envAmneziaS1, "-1"},
+		{envAmneziaS3, "-1"},
+		{envAmneziaS4, "4294967296"},
+		{envAmneziaH1, "bad-100"},
+		{envAmneziaH2, "10-bad"},
+		{envAmneziaH3, "500-100"},
+		{envAmneziaRekeyTimeout, "1-2-3"},
+		{envAmneziaContentPaddingAddition, "0-4294967296"},
+		{envAmneziaHeaderProtectionKey, "not-base64"},
+		{envAmneziaHeaderProtectionKey, base64.StdEncoding.EncodeToString([]byte("short"))},
+		{envAmneziaHeaderProtectionKey, base64.StdEncoding.EncodeToString(make([]byte, 32))},
+		{envAmneziaRandomTrailers, "maybe"},
+		{envAmneziaDisableCookies, "yes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseEnv(mapLookup(map[string]string{tc.name: tc.value}))
+			require.ErrorContains(t, err, tc.name)
+			if tc.name == envAmneziaHeaderProtectionKey {
+				assert.NotContains(t, err.Error(), tc.value, "key material must stay out of errors")
 			}
 		})
+	}
+}
+
+func TestParseEnv_PacketTemplates(t *testing.T) {
+	for _, valid := range []string{"", "<r 16>", "<b 0x0102><t>", "<rc 8> <rd 4>", "<d><ds><dz 2>"} {
+		cfg, err := ParseEnv(mapLookup(map[string]string{envAmneziaI1: valid}))
+		require.NoError(t, err)
+		assert.Equal(t, valid, cfg.I1, "preserve the original packet template")
+	}
+	for _, tc := range []struct{ name, value string }{
+		{envAmneziaI1, "<r not-a-number>"}, {envAmneziaI2, "<r -1>"},
+		{envAmneziaI3, "<t><b 0x1>"}, {envAmneziaI4, "<unknown>"},
+		{envAmneziaI5, "<"}, {envAmneziaI1, "<>"}, {envAmneziaI2, "<b>"},
+		{envAmneziaI3, "<t>\n"}, {envAmneziaI4, "<r 1>\r<t>"},
+	} {
+		_, err := ParseEnv(mapLookup(map[string]string{tc.name: tc.value}))
+		assert.ErrorContains(t, err, tc.name, "reject invalid template %q", tc.value)
 	}
 }
 
@@ -405,13 +380,9 @@ func TestStoreStruct_Validate(t *testing.T) {
 	})
 }
 
-func TestLoadFromEnv_InvalidFallsBackToEmpty(t *testing.T) {
-	t.Setenv(envAmneziaJc, "4")
-	t.Setenv(envAmneziaJmin, "200")
-	t.Setenv(envAmneziaJmax, "100")
-
-	got := LoadFromEnv()
-	if !got.IsEmpty() {
-		t.Fatalf("LoadFromEnv() with invalid config = %+v, want empty StoreStruct", got)
-	}
+func TestParseEnv_InvalidRange(t *testing.T) {
+	_, err := ParseEnv(mapLookup(map[string]string{
+		envAmneziaJc: "4", envAmneziaJmin: "200", envAmneziaJmax: "100",
+	}))
+	assert.ErrorContains(t, err, envAmneziaJmin)
 }

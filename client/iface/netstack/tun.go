@@ -18,8 +18,8 @@ type NetStackTun struct { //nolint:revive
 	mtu           int
 	listenAddress string
 
-	proxy  *Proxy
-	tundev wgbackend.TUN
+	wgbackend.TUN
+	proxy *Proxy
 }
 
 func NewNetStackTun(listenAddress string, addresses []netip.Addr, dnsAddress netip.Addr, mtu int) *NetStackTun {
@@ -39,7 +39,7 @@ func (t *NetStackTun) Create() (wgbackend.TUN, *wgbackend.NetstackNet, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	t.tundev = nsTunDev
+	t.TUN = nsTunDev
 
 	var skipProxy bool
 	if val := os.Getenv(EnvSkipProxy); val != "" {
@@ -55,18 +55,19 @@ func (t *NetStackTun) Create() (wgbackend.TUN, *wgbackend.NetstackNet, error) {
 	dialer := NewNSDialer(tunNet)
 	t.proxy, err = NewSocks5(dialer)
 	if err != nil {
-		_ = t.tundev.Close()
+		_ = t.TUN.Close()
 		return nil, nil, err
 	}
 
+	proxy, addr := t.proxy, t.listenAddress
 	go func() {
-		err := t.proxy.ListenAndServe(t.listenAddress)
-		if err != nil {
+		if err := proxy.ListenAndServe(addr); err != nil {
 			log.Errorf("error in socks5 proxy serving: %s", err)
 		}
 	}()
 
-	return t.tundev, tunNet, nil
+	// The device owns the returned TUN and closes it on setup failure or shutdown.
+	return t, tunNet, nil
 }
 
 func (t *NetStackTun) Close() error {
@@ -79,8 +80,8 @@ func (t *NetStackTun) Close() error {
 		}
 	}
 
-	if t.tundev != nil {
-		dErr := t.tundev.Close()
+	if t.TUN != nil {
+		dErr := t.TUN.Close()
 		if dErr != nil {
 			log.Errorf("failed to close netstack tun device: %s", dErr)
 			err = dErr
