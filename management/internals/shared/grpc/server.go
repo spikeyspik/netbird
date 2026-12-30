@@ -39,6 +39,7 @@ import (
 	"github.com/netbirdio/netbird/encryption"
 	"github.com/netbirdio/netbird/management/server/account"
 	"github.com/netbirdio/netbird/management/server/activity"
+	"github.com/netbirdio/netbird/management/server/amneziawg"
 	"github.com/netbirdio/netbird/management/server/auth"
 	nbContext "github.com/netbirdio/netbird/management/server/context"
 	nbpeer "github.com/netbirdio/netbird/management/server/peer"
@@ -95,7 +96,9 @@ type Server struct {
 	draining atomic.Bool
 }
 
-// NewServer creates a new Management server
+var amneziaConfig, amneziaConfigErr = amneziawg.ParseEnv(os.LookupEnv)
+
+// NewServer creates a new Management server.
 func NewServer(
 	config *nbconfig.Config,
 	accountManager account.Manager,
@@ -109,6 +112,9 @@ func NewServer(
 	oAuthConfigProvider idp.OAuthConfigProvider,
 	sessionStore *auth.SessionStore,
 ) (*Server, error) {
+	if amneziaConfigErr != nil {
+		return nil, fmt.Errorf("invalid AmneziaWG configuration: %w", amneziaConfigErr)
+	}
 	if appMetrics != nil {
 		// update gauge based on number of connected peers which is equal to open gRPC streams
 		err := appMetrics.GRPCMetrics().RegisterConnectedStreams(func() int64 {

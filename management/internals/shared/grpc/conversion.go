@@ -141,8 +141,8 @@ func toPeerConfig(peer *nmdata.Peer, network *nmdata.Network, dnsName string, se
 		PqMlkemMode: types.ProtoPQMLKEMMode(peer, types.PQMLKEMMode(settings.PQMLKEMMode)),
 	}
 
-	if !amneziawg.Store.IsEmpty() {
-		peerConfig.AmneziaConfig = toAmneziaConfig(amneziawg.Store)
+	if !amneziaConfig.IsEmpty() {
+		peerConfig.AmneziaConfig = toAmneziaConfig(amneziaConfig)
 	}
 
 	if peer.SupportsIPv6() && peer.IPv6.IsValid() && network.NetV6.IP != nil {

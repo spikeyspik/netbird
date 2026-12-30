@@ -329,13 +329,11 @@ func TestZeroBasedRangeRoundTrip(t *testing.T) {
 	env := map[string]string{
 		"NETBIRD_AMNEZIA_CONTENT_PADDING_ADDITION": "0-64",
 	}
-	parsed := mgmamneziawg.ParseEnv(func(k string) (string, bool) {
+	parsed, err := mgmamneziawg.ParseEnv(func(k string) (string, bool) {
 		v, ok := env[k]
 		return v, ok
 	})
-	if err := parsed.Validate(); err != nil {
-		t.Fatalf("ParseEnv().Validate() error = %v", err)
-	}
+	require.NoError(t, err)
 	if parsed.ContentPaddingAdditionMin != 0 || parsed.ContentPaddingAdditionMax != 64 {
 		t.Fatalf("ParseEnv() content padding = %d-%d, want 0-64", parsed.ContentPaddingAdditionMin, parsed.ContentPaddingAdditionMax)
 	}

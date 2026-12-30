@@ -4,11 +4,8 @@ import (
 	"encoding/base64"
 	"fmt"
 	"math"
-	"os"
 	"strconv"
 	"strings"
-
-	log "github.com/sirupsen/logrus"
 )
 
 const (
@@ -98,61 +95,96 @@ type StoreStruct struct {
 	DisableCookies            bool
 }
 
-// Store holds the process-wide AmneziaWG configuration initialized from the environment.
-var Store StoreStruct
-
-func init() {
-	Store = LoadFromEnv()
-}
-
-// LoadFromEnv reads and validates AmneziaWG 3.1 parameters from the process environment.
-// If validation fails, it logs an explicit error and falls back to an empty configuration.
-func LoadFromEnv() StoreStruct {
-	cfg := ParseEnv(os.LookupEnv)
-	if err := cfg.Validate(); err != nil {
-		log.Errorf("invalid AmneziaWG configuration; disabling AmneziaWG: %v", err)
-		return StoreStruct{}
-	}
-	return cfg
-}
-
-// ParseEnv parses AmneziaWG 3.1 parameters using the provided environment lookup function.
-func ParseEnv(lookup func(string) (string, bool)) StoreStruct {
+// ParseEnv reads and validates the AmneziaWG settings before serving any peers.
+func ParseEnv(lookup func(string) (string, bool)) (StoreStruct, error) {
+	var parseErr error
 	get := func(name string) string {
+		if parseErr != nil {
+			return ""
+		}
 		val, _ := lookup(name)
 		return val
 	}
-
-	s := StoreStruct{
-		Jc:                  parseNonNegativeI32(get(envAmneziaJc)),
-		Jmin:                parseNonNegativeI32(get(envAmneziaJmin)),
-		Jmax:                parseNonNegativeI32(get(envAmneziaJmax)),
-		S1:                  parseNonNegativeI32(get(envAmneziaS1)),
-		S2:                  parseNonNegativeI32(get(envAmneziaS2)),
-		S3:                  parseU32(get(envAmneziaS3)),
-		S4:                  parseU32(get(envAmneziaS4)),
-		I1:                  get(envAmneziaI1),
-		I2:                  get(envAmneziaI2),
-		I3:                  get(envAmneziaI3),
-		I4:                  get(envAmneziaI4),
-		I5:                  get(envAmneziaI5),
-		HeaderProtectionKey: parseKey(get(envAmneziaHeaderProtectionKey)),
-		RandomTrailers:      parseBool(get(envAmneziaRandomTrailers)),
-		DisableCookies:      parseBool(get(envAmneziaDisableCookies)),
+	number := func(name string, bits int) uint32 {
+		val := get(name)
+		if val == "" {
+			return 0
+		}
+		n, err := strconv.ParseUint(val, 10, bits)
+		if err != nil {
+			parseErr = fmt.Errorf("%s: %w", name, err)
+		}
+		return uint32(n)
+	}
+	numberRange := func(name string) (uint32, uint32) {
+		val := get(name)
+		if val == "" {
+			return 0, 0
+		}
+		left, right, found := strings.Cut(val, "-")
+		if !found {
+			right = left
+		}
+		lo, loErr := strconv.ParseUint(left, 10, 32)
+		hi, hiErr := strconv.ParseUint(right, 10, 32)
+		if loErr != nil || hiErr != nil || lo > hi {
+			parseErr = fmt.Errorf("%s: invalid range", name)
+		}
+		return uint32(lo), uint32(hi)
+	}
+	boolean := func(name string) bool {
+		val := get(name)
+		if val == "" {
+			return false
+		}
+		b, err := strconv.ParseBool(val)
+		if err != nil {
+			parseErr = fmt.Errorf("%s: %w", name, err)
+		}
+		return b
 	}
 
-	s.H1Min, s.H1Max = parseU32Range(get(envAmneziaH1))
-	s.H2Min, s.H2Max = parseU32Range(get(envAmneziaH2))
-	s.H3Min, s.H3Max = parseU32Range(get(envAmneziaH3))
-	s.H4Min, s.H4Max = parseU32Range(get(envAmneziaH4))
-	s.RekeyAfterTimeMin, s.RekeyAfterTimeMax = parseU32Range(get(envAmneziaRekeyAfterTime))
-	s.RekeyTimeoutMin, s.RekeyTimeoutMax = parseU32Range(get(envAmneziaRekeyTimeout))
-	s.RejectAfterTimeMin, s.RejectAfterTimeMax = parseU32Range(get(envAmneziaRejectAfterTime))
-	s.KeepaliveTimeoutMin, s.KeepaliveTimeoutMax = parseU32Range(get(envAmneziaKeepaliveTimeout))
-	s.MaxHandshakeAttemptsMin, s.MaxHandshakeAttemptsMax = parseU32Range(get(envAmneziaMaxHandshakeAttempts))
-	s.ContentPaddingAdditionMin, s.ContentPaddingAdditionMax = parseU32Range(get(envAmneziaContentPaddingAddition))
+	s := StoreStruct{
+		Jc:             int32(number(envAmneziaJc, 31)),
+		Jmin:           int32(number(envAmneziaJmin, 31)),
+		Jmax:           int32(number(envAmneziaJmax, 31)),
+		S1:             int32(number(envAmneziaS1, 31)),
+		S2:             int32(number(envAmneziaS2, 31)),
+		S3:             number(envAmneziaS3, 32),
+		S4:             number(envAmneziaS4, 32),
+		I1:             get(envAmneziaI1),
+		I2:             get(envAmneziaI2),
+		I3:             get(envAmneziaI3),
+		I4:             get(envAmneziaI4),
+		I5:             get(envAmneziaI5),
+		RandomTrailers: boolean(envAmneziaRandomTrailers),
+		DisableCookies: boolean(envAmneziaDisableCookies),
+	}
 
-	return s
+	s.H1Min, s.H1Max = numberRange(envAmneziaH1)
+	s.H2Min, s.H2Max = numberRange(envAmneziaH2)
+	s.H3Min, s.H3Max = numberRange(envAmneziaH3)
+	s.H4Min, s.H4Max = numberRange(envAmneziaH4)
+	s.RekeyAfterTimeMin, s.RekeyAfterTimeMax = numberRange(envAmneziaRekeyAfterTime)
+	s.RekeyTimeoutMin, s.RekeyTimeoutMax = numberRange(envAmneziaRekeyTimeout)
+	s.RejectAfterTimeMin, s.RejectAfterTimeMax = numberRange(envAmneziaRejectAfterTime)
+	s.KeepaliveTimeoutMin, s.KeepaliveTimeoutMax = numberRange(envAmneziaKeepaliveTimeout)
+	s.MaxHandshakeAttemptsMin, s.MaxHandshakeAttemptsMax = numberRange(envAmneziaMaxHandshakeAttempts)
+	s.ContentPaddingAdditionMin, s.ContentPaddingAdditionMax = numberRange(envAmneziaContentPaddingAddition)
+	if parseErr != nil {
+		return StoreStruct{}, parseErr
+	}
+	if val := get(envAmneziaHeaderProtectionKey); val != "" {
+		key, err := base64.StdEncoding.DecodeString(val)
+		if err != nil || len(key) != 32 || isZeroKey(key) {
+			return StoreStruct{}, fmt.Errorf("%s must encode a nonzero 32-byte key in base64", envAmneziaHeaderProtectionKey)
+		}
+		s.HeaderProtectionKey = key
+	}
+	if err := s.Validate(); err != nil {
+		return StoreStruct{}, err
+	}
+	return s, nil
 }
 
 // IsEmpty reports whether all AmneziaWG parameters are unset or zero.
@@ -358,67 +390,4 @@ func isZeroKey(key []byte) bool {
 		}
 	}
 	return true
-}
-
-func parseNonNegativeI32(val string) int32 {
-	if val == "" {
-		return 0
-	}
-	n, err := strconv.ParseInt(val, 10, 32)
-	if err != nil || n < 0 {
-		return 0
-	}
-	return int32(n)
-}
-
-func parseU32(val string) uint32 {
-	if val == "" {
-		return 0
-	}
-	n, err := strconv.ParseUint(val, 10, 32)
-	if err != nil {
-		return 0
-	}
-	return uint32(n)
-}
-
-func parseU32Range(val string) (uint32, uint32) {
-	if val == "" {
-		return 0, 0
-	}
-	leftStr, rightStr, found := strings.Cut(val, "-")
-	left, err := strconv.ParseUint(leftStr, 10, 32)
-	if err != nil {
-		return 0, 0
-	}
-	if !found {
-		return uint32(left), uint32(left)
-	}
-	right, err := strconv.ParseUint(rightStr, 10, 32)
-	if err != nil || right < left {
-		return 0, 0
-	}
-	return uint32(left), uint32(right)
-}
-
-func parseKey(b64 string) []byte {
-	if b64 == "" {
-		return nil
-	}
-	decoded, err := base64.StdEncoding.DecodeString(b64)
-	if err != nil || len(decoded) != 32 || isZeroKey(decoded) {
-		return nil
-	}
-	return decoded
-}
-
-func parseBool(val string) bool {
-	if val == "" {
-		return false
-	}
-	b, err := strconv.ParseBool(val)
-	if err != nil {
-		return false
-	}
-	return b
 }
