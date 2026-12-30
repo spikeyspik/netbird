@@ -2,8 +2,8 @@
 set -eo pipefail
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-source "$script_dir/getting-started.sh"
-compose_command=$(check_docker_compose)
+
+compose_command=$(source "$script_dir/getting-started.sh" && check_docker_compose)
 read -r -a compose <<< "$compose_command"
 test_dir=$(mktemp -d)
 trap 'rm -rf "$test_dir"' EXIT
@@ -19,6 +19,7 @@ mkdir "$test_dir/setup"
 cd "$test_dir/setup"
 printf 'EXISTING=value\n' > .env
 (
+  source "$script_dir/getting-started.sh"
   NETBIRD_DOMAIN=netbird.test
   NETBIRD_AGENT_NETWORK=false
   export NETBIRD_AMNEZIA_H1=100000 NETBIRD_AMNEZIA_I1='<r 16>'
@@ -28,3 +29,34 @@ printf 'EXISTING=value\n' > .env
 check_settings
 grep -qx 'EXISTING=value' .env
 [[ "$(stat -c '%a' .env 2>/dev/null || stat -f '%Lp' .env)" == 600 ]]
+
+for layout in . artifacts; do
+  (
+    source "$script_dir/migrate.sh"
+    DOCKER_COMPOSE_CMD=$compose_command
+    INSTALL_DIR="$test_dir/legacy-$layout"
+    mkdir -p "$INSTALL_DIR/$layout"
+    cd "$INSTALL_DIR"
+    DOMAIN=netbird.test
+    printf 'EXISTING=value\n' > .env
+    cat > "$layout/docker-compose.yml" <<'YAML'
+services:
+  management:
+    image: netbirdio/management
+    environment:
+      - NETBIRD_AMNEZIA_H1=100000
+      - NETBIRD_AMNEZIA_I1=<r 16>
+      - OTHER_SETTING=ignore
+YAML
+    BACKUP_DIR="$INSTALL_DIR/backup"
+    mkdir "$BACKUP_DIR"
+    preserve_amnezia_settings
+    if [[ "$layout" == artifacts ]]; then PROXY_TYPE=$PROXY_TYPE_CADDY; fi
+    generate_dashboard_env
+    generate_docker_compose
+    check_settings
+    grep -qx 'EXISTING=value' .env
+    grep -qx 'EXISTING=value' "$BACKUP_DIR/.env"
+    if grep -q OTHER_SETTING .env; then exit 1; fi
+  )
+done
