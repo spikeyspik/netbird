@@ -1,21 +1,22 @@
 package netstack
 
 import (
+	"errors"
 	"net"
+	"sync"
 
 	"github.com/things-go/go-socks5"
-
-	log "github.com/sirupsen/logrus"
 )
 
 const (
 	DefaultSocks5Port = 1080
 )
 
-// Proxy todo close server
+// Proxy serves SOCKS5 connections on the netstack.
 type Proxy struct {
 	server *socks5.Server
 
+	mu       sync.Mutex
 	listener net.Listener
 	closed   bool
 }
@@ -30,36 +31,35 @@ func NewSocks5(dialer Dialer) (*Proxy, error) {
 	}, nil
 }
 
+// ListenAndServe accepts SOCKS5 connections until Close is called.
 func (s *Proxy) ListenAndServe(addr string) error {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil
+	}
 	listener, err := net.Listen("tcp", addr)
+	s.listener = listener
+	s.mu.Unlock()
 	if err != nil {
-		log.Errorf("failed to create listener for socks5 proxy: %s", err)
 		return err
 	}
-	s.listener = listener
-
-	for {
-		conn, err := listener.Accept()
-		if err != nil {
-			if s.closed {
-				return nil
-			}
-			return err
-		}
-
-		go func() {
-			if err := s.server.ServeConn(conn); err != nil {
-				log.Errorf("failed to serve a connection: %s", err)
-			}
-		}()
+	if err := s.server.Serve(listener); !errors.Is(err, net.ErrClosed) {
+		return err
 	}
+	return nil
 }
 
+// Close prevents a pending start or stops the active listener.
 func (s *Proxy) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil
+	}
+	s.closed = true
 	if s.listener == nil {
 		return nil
 	}
-
-	s.closed = true
 	return s.listener.Close()
 }
