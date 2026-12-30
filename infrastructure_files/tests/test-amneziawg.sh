@@ -60,3 +60,20 @@ YAML
     if grep -q OTHER_SETTING .env; then exit 1; fi
   )
 done
+
+mkdir "$test_dir/enterprise"
+cd "$test_dir/enterprise"
+printf 'NETBIRD_AMNEZIA_I1=<r 16>\n' > server.env
+cat > docker-compose.yml <<'YAML'
+services:
+  netbird-server:
+    image: netbirdio/netbird-server
+    env_file: server.env
+    environment:
+      NETBIRD_AMNEZIA_H1: "100000"
+YAML
+# Load only the renderer. The migration script runs the migration when sourced.
+source <(sed -n '/^render_override() {/,/^}/p' "$script_dir/migrate-to-enterprise.sh")
+COMBINED_SERVICE=netbird-server render_override > docker-compose.override.yml
+export NB_LICENSE_KEY=test NETBIRD_LICENSE_SERVER_BASE_URL=https://example.test
+check_settings
