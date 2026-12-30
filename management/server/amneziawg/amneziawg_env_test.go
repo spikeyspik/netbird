@@ -142,6 +142,23 @@ func TestParseEnv_InvalidSettings(t *testing.T) {
 	}
 }
 
+func TestParseEnv_PacketTemplates(t *testing.T) {
+	for _, valid := range []string{"", "<r 16>", "<b 0x0102><t>", "<rc 8> <rd 4>", "<d><ds><dz 2>"} {
+		cfg, err := ParseEnv(mapLookup(map[string]string{envAmneziaI1: valid}))
+		require.NoError(t, err)
+		assert.Equal(t, valid, cfg.I1, "preserve the original packet template")
+	}
+	for _, tc := range []struct{ name, value string }{
+		{envAmneziaI1, "<r not-a-number>"}, {envAmneziaI2, "<r -1>"},
+		{envAmneziaI3, "<t><b 0x1>"}, {envAmneziaI4, "<unknown>"},
+		{envAmneziaI5, "<"}, {envAmneziaI1, "<>"}, {envAmneziaI2, "<b>"},
+		{envAmneziaI3, "<t>\n"}, {envAmneziaI4, "<r 1>\r<t>"},
+	} {
+		_, err := ParseEnv(mapLookup(map[string]string{tc.name: tc.value}))
+		assert.ErrorContains(t, err, tc.name, "reject invalid template %q", tc.value)
+	}
+}
+
 func TestStoreStruct_IsEmptySingleField(t *testing.T) {
 	key := bytes.Repeat([]byte{0x01}, 32)
 

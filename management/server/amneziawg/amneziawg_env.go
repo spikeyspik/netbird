@@ -2,6 +2,7 @@ package amneziawg
 
 import (
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"strconv"
@@ -242,6 +243,7 @@ func (s StoreStruct) Validate() error {
 		s.validateJunk,
 		s.validatePaddings,
 		s.validateHeaders,
+		s.validateTemplates,
 		s.validateRanges,
 		s.validateHeaderProtection,
 	}
@@ -251,6 +253,53 @@ func (s StoreStruct) Validate() error {
 		}
 	}
 	return nil
+}
+
+func (s StoreStruct) validateTemplates() error {
+	for i, template := range [...]string{s.I1, s.I2, s.I3, s.I4, s.I5} {
+		if !validTemplate(template) {
+			return fmt.Errorf("NETBIRD_AMNEZIA_I%d: invalid packet template", i+1)
+		}
+	}
+	return nil
+}
+
+// The backend's newObfChain parser is private. Check its tags before sending
+// a template that would prevent clients from starting their interface.
+func validTemplate(template string) bool {
+	if strings.ContainsAny(template, "\r\n") {
+		return false
+	}
+	for template != "" {
+		_, rest, found := strings.Cut(template, "<")
+		if !found {
+			return true
+		}
+		tag, rest, closed := strings.Cut(rest, ">")
+		fields := strings.Fields(tag)
+		if !closed || len(fields) == 0 {
+			return false
+		}
+		var arg string
+		if len(fields) > 1 {
+			arg = fields[1]
+		}
+		switch fields[0] {
+		case "b":
+			if b, err := hex.DecodeString(strings.TrimPrefix(arg, "0x")); err != nil || len(b) == 0 {
+				return false
+			}
+		case "r", "rc", "rd", "dz":
+			if n, err := strconv.Atoi(arg); err != nil || n < 0 {
+				return false
+			}
+		case "d", "ds", "t":
+		default:
+			return false
+		}
+		template = rest
+	}
+	return true
 }
 
 func (s StoreStruct) validateJunk() error {
