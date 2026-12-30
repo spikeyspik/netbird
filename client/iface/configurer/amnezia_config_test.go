@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
 	"github.com/netbirdio/netbird/client/iface/bind"
@@ -371,6 +373,21 @@ func TestZeroBasedRangeRoundTrip(t *testing.T) {
 	}
 	if !strings.Contains(dump, "content_padding_addition=0-64\n") {
 		t.Errorf("dev.IpcGet() missing %q; full dump:\n%s", "content_padding_addition=0-64", dump)
+	}
+}
+
+func TestConfigureInterfaceRejectsMultilineTemplates(t *testing.T) {
+	dev := wgbackend.NewDevice(newIdleTUN(), wgbackend.NewDefaultBind(), wgbackend.NewLogger(wgbackend.LogLevelSilent, ""))
+	t.Cleanup(dev.Close)
+	key, err := wgtypes.GeneratePrivateKey()
+	require.NoError(t, err)
+	before := dev.PublicKey()
+	for i, cfg := range []stubAmneziaConfig{
+		{i1: "<r 16>\n"}, {i2: "\r<t>"}, {i3: "<t>\r\n"}, {i4: "<t>\n<t>"}, {i5: "<t>\r"},
+	} {
+		c := NewUSPConfigurerNoUAPI(dev, "wgtest0", nil, cfg)
+		assert.Error(t, c.ConfigureInterface(key.String(), 0), "reject multiline I%d", i+1)
+		assert.Equal(t, before, dev.PublicKey(), "reject I%d before changing the device key", i+1)
 	}
 }
 

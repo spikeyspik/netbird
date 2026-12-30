@@ -67,6 +67,11 @@ func (c *WGUSPConfigurer) ConfigureInterface(privateKey string, port int) error 
 		return fmt.Errorf("invalid listen port %d", port)
 	}
 	if c.amneziaConfig != nil && !c.amneziaConfig.IsEmpty() {
+		for i, template := range amneziaTemplates(c.amneziaConfig) {
+			if strings.ContainsAny(template, "\r\n") {
+				return fmt.Errorf("amneziawg I%d contains a line break", i+1)
+			}
+		}
 		const maxTransportPadding = uint32(wgbackend.MaxMessageSize - wgbackend.MessageTransportSize)
 		if s4 := c.amneziaConfig.GetS4(); s4 >= maxTransportPadding {
 			return fmt.Errorf("amneziawg s4 padding (%d) exceeds available transport payload buffer (%d)", s4, maxTransportPadding)
@@ -353,6 +358,10 @@ func getFwmark() int {
 	return 0
 }
 
+func amneziaTemplates(c AmneziaConfig) [5]string {
+	return [5]string{c.GetI1(), c.GetI2(), c.GetI3(), c.GetI4(), c.GetI5()}
+}
+
 func writeAmneziaWgSettings(sb *strings.Builder, conf AmneziaConfig) {
 	if val := conf.GetJc(); val > 0 {
 		fmt.Fprintf(sb, "jc=%d\n", val)
@@ -385,20 +394,10 @@ func writeAmneziaWgSettings(sb *strings.Builder, conf AmneziaConfig) {
 	minVal, maxVal = conf.GetH4()
 	writeUintRange(sb, "h4", minVal, maxVal)
 
-	if val := conf.GetI1(); val != "" {
-		fmt.Fprintf(sb, "i1=%s\n", val)
-	}
-	if val := conf.GetI2(); val != "" {
-		fmt.Fprintf(sb, "i2=%s\n", val)
-	}
-	if val := conf.GetI3(); val != "" {
-		fmt.Fprintf(sb, "i3=%s\n", val)
-	}
-	if val := conf.GetI4(); val != "" {
-		fmt.Fprintf(sb, "i4=%s\n", val)
-	}
-	if val := conf.GetI5(); val != "" {
-		fmt.Fprintf(sb, "i5=%s\n", val)
+	for i, template := range amneziaTemplates(conf) {
+		if template != "" {
+			fmt.Fprintf(sb, "i%d=%s\n", i+1, template)
+		}
 	}
 
 	minVal, maxVal = conf.GetRekeyAfterTime()
