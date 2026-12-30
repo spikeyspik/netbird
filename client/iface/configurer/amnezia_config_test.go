@@ -374,6 +374,25 @@ func TestZeroBasedRangeRoundTrip(t *testing.T) {
 	}
 }
 
+func TestAmneziaTemplateValidationMatchesBackend(t *testing.T) {
+	dev := wgbackend.NewDevice(newIdleTUN(), wgbackend.NewDefaultBind(), wgbackend.NewLogger(wgbackend.LogLevelSilent, ""))
+	t.Cleanup(dev.Close)
+
+	// Only compare single-line values. UAPI treats a newline as a new setting.
+	for _, template := range []string{
+		"<b 0x1122><r 16><t>", "<d><ds><dz 2>", "<rc 8> <rd 0>",
+		"<b 0x1>", "<r -1>", "<rd bad>", "<dz>", "<unknown>", "<t><",
+	} {
+		env := map[string]string{"NETBIRD_AMNEZIA_I1": template}
+		_, err := mgmamneziawg.ParseEnv(func(name string) (string, bool) {
+			value, ok := env[name]
+			return value, ok
+		})
+		backendErr := dev.IpcSet("i1=" + template + "\n")
+		assert.Equal(t, backendErr == nil, err == nil, "management and backend should agree on %q", template)
+	}
+}
+
 func TestConfigureInterfaceRejectsMultilineTemplates(t *testing.T) {
 	dev := wgbackend.NewDevice(newIdleTUN(), wgbackend.NewDefaultBind(), wgbackend.NewLogger(wgbackend.LogLevelSilent, ""))
 	t.Cleanup(dev.Close)
